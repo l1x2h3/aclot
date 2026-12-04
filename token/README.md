@@ -216,6 +216,8 @@ WiCE 的标注协议本来就是这样定义的（Kamoi 等，2023，附录 B）
 
 ## 复现
 
+代码在 GitHub 仓库 `git@github.com:l1x2h3/aclot.git`（12-04 推送，目前是私有仓库；根目录的 `.gitignore` 不收 `paper/`（在审）、`target.md`、`build/`、`*.npz`、`*.log`、`_stale*`）。为了能在别的机器上跑，12-04 把写死的路径改成了可配置的：数据与模型根目录取环境变量 `ACLOT_ROOT`（默认仍是 `/mnt/sda/lixh/ACL_OT`），`run_*.sh` 里解释器取 `$PY`、目录取脚本所在目录。默认值没变，本机的命令照旧能跑。
+
 ```bash
 PY=/mnt/sda/lixh/venvs/acl_ot/bin/python
 LARGE=/mnt/sda/lixh/ACL_OT/models/DeBERTa-v3-large-mnli-fever-anli-ling-wanli
