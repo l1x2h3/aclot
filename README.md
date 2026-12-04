@@ -83,3 +83,7 @@ implementation).
 ```bash
 CUDA_VISIBLE_DEVICES="" $PY token/check_transport.py   # about two minutes on the CPU
 ```
+
+## License
+
+MIT, see `LICENSE`. The scripts download data and models that keep their own licenses (WiCE, DeBERTa, Qwen3-8B).
