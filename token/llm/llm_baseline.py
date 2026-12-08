@@ -3,6 +3,11 @@
 
 Model: an open-weight instruction-tuned LLM (default Qwen3-8B, non-thinking mode, greedy decoding).
 Nothing is trained or tuned on the LLM; thresholds are chosen on dev like everywhere else.
+With --shots K, K subclaims of the TRAINING split are put in front of every question as user / assistant turns
+of the same chat template (their evidence is the pool that contains the supporting sentences).  They are picked by a
+fixed rule that sees no development or test data: one supported subclaim, one partially supported one with one or
+two highlighted tokens, one not supported one and one partially supported one with three or four, each between six
+and twelve tokens long, as close to nine as possible, with at most 650 characters of evidence.
 
   claim    : one forward pass per (evidence, subclaim); the probabilities of the answer letters
              A / B / C (SUPPORTED / PARTIALLY / NOT) are the scores.
@@ -12,8 +17,11 @@ Nothing is trained or tuned on the LLM; thresholds are chosen on dev like everyw
              used in the claim, supported by the evidence?".  Run on the annotated partially supported
              subclaims of dev and test, i.e. the token-level evaluation set.
 
-Usage: CUDA_VISIBLE_DEVICES=<gpu> python llm_baseline.py [--model PATH] [--parts claim,highlight,token]
+Usage: CUDA_VISIBLE_DEVICES=<gpu> python llm_baseline.py [--model PATH] [--parts claim,highlight,token] [--shots K --tag _fewshot]
+       python llm_baseline.py --model PATH --dump FILE [the options above]      # prompts only, for vllm_run.py
 Output (next to this script): llm_<model><tag>.json and llm_<model><tag>_<R|O>.npz
+--prefill TEXT is appended after the chat template's generation prompt, and the exemplar answers are opened the same
+way: "</think>\n\n" lets a reasoning model without a non-thinking mode (QwQ-32B) answer at once.
 """
 import argparse
 import json
@@ -55,6 +63,54 @@ Answer with a JSON list of strings only, for example ["born in 1961"] or []."""
 TOKEN_Q = """Consider only the word "{w}" as it is used in this claim (ignore the rest of the claim). Is the information this word contributes to the claim supported by the evidence?
 
 Answer with exactly one word: yes or no."""
+LETTER = {2: "A", 1: "B", 0: "C"}                # data labels: 0 not supported, 1 partially supported, 2 supported
+
+
+def highlighted_spans(it):
+    """the highlighted tokens of a training subclaim as strings, adjacent tokens merged (exact substrings of the claim)"""
+    lab = np.array(it["toklab"]) > 0.5
+    out, k, n = [], 0, len(lab)
+    while k < n:
+        if not lab[k]:
+            k += 1
+            continue
+        j = k
+        while j + 1 < n and lab[j + 1]:
+            j += 1
+        out.append(it["claim"][it["tok_start"][k]:it["tok_end"][j]])
+        k = j + 1
+    return out
+
+
+def exemplars(items, k):
+    """k training subclaims by the fixed rule of the docstring, in this order: supported, partially supported with
+    one or two highlighted tokens, not supported, partially supported with three or four"""
+    def n_hl(it):
+        return int((np.array(it["toklab"]) > 0.5).sum()) if it["toklab"] is not None else -1
+
+    pool = [it for it in items if it["split"] == "train" and 6 <= len(it["tokens"]) <= 12 and len(premise_eval(it, "O")) <= 650]
+
+    def pick(cond):
+        return sorted([it for it in pool if cond(it)], key=lambda it: (abs(len(it["tokens"]) - 9), it["i"]))
+
+    order = [pick(lambda it: it["label"] == 2), pick(lambda it: it["label"] == 1 and 1 <= n_hl(it) <= 2),
+             pick(lambda it: it["label"] == 0), pick(lambda it: it["label"] == 1 and 3 <= n_hl(it) <= 4)]
+    out = []
+    for group in order[:k]:
+        assert group, "no training subclaim of the required kind"
+        out.append(group[0])
+    return out
+
+
+def exemplar_tokens(it):
+    """(word, answer) pairs for the per-token question: for a supported or not supported subclaim its first content
+    token, for a partially supported one the first highlighted and the first other content token"""
+    want = ("yes",) if it["label"] == 2 else ("no",) if it["label"] == 0 else ("no", "yes")
+    first = {}
+    for w, hl in zip(it["tokens"], it["toklab"]):
+        if is_content(w) and ("no" if hl else "yes") not in first:
+            first["no" if hl else "yes"] = w
+    return [(first[ans], ans) for ans in want]
 
 
 def tune(pos, s):
@@ -75,6 +131,9 @@ def main():
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--tag", default="")
     ap.add_argument("--limit", type=int, default=0, help="smoke test: only the first N evaluation subclaims")
+    ap.add_argument("--shots", type=int, default=0, help="number of exemplars from the training split in front of every question (0 = zero-shot)")
+    ap.add_argument("--prefill", default="", help="text appended after the generation prompt, e.g. '</think>\\n\\n' (see the docstring)")
+    ap.add_argument("--dump", default="", help="write the prompts to this JSON file instead of running the model")
     a = ap.parse_args()
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -82,6 +141,7 @@ def main():
     torch.set_num_threads(8)
     name = os.path.basename(a.model.rstrip("/")) + a.tag
     items, _ = build_examples()
+    shots = exemplars(items, a.shots) if a.shots else []
     evals = [it for it in items if it["split"] != "train"]
     if a.limit:                                                    # smoke test only: dev and test in order
         evals = [it for it in evals if it["split"] == "dev"][:a.limit] + [it for it in evals if it["split"] == "test"][:a.limit]
@@ -97,12 +157,18 @@ def main():
     on_test = np.concatenate([[evals[r]["split"] == "test"] * k for r, k in zip(ann, ntok)])
 
     tok = AutoTokenizer.from_pretrained(a.model, padding_side="left")
-    model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16).cuda().eval()
-    print(f"loaded {a.model}: {sum(p.numel() for p in model.parameters()) / 1e9:.2f}B parameters", flush=True)
+    model = None if a.dump else AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16).cuda().eval()
+    if model is not None:
+        print(f"loaded {a.model}: {sum(p.numel() for p in model.parameters()) / 1e9:.2f}B parameters", flush=True)
 
     def chat(user):
         return tok.apply_chat_template([{"role": "user", "content": user}], tokenize=False,
                                        add_generation_prompt=True, enable_thinking=False)
+
+    # what the template puts between the header of an assistant turn and its first character (after the line break)
+    head_ = chat("x")
+    gen_prefix = head_[len(tok.apply_chat_template([{"role": "user", "content": "x"}], tokenize=False, enable_thinking=False)):]
+    think_open = gen_prefix.partition("\n")[2]                     # "<think>\n" for a reasoning model, "" otherwise
 
     def encode(texts):
         return {k: v.cuda() for k, v in tok(texts, return_tensors="pt", padding=True, truncation=True, max_length=3072).items()}
@@ -153,14 +219,51 @@ def main():
         return cover
 
     parts = a.parts.split(",")
-    saved, report = {}, {"model": a.model}
+    ex_ctx = [CONTEXT.format(evidence=premise_eval(ex, "O"), claim=ex["claim"]) for ex in shots]
+    ex_hl = {ex["i"]: ([] if ex["label"] == 2 else [ex["claim"]] if ex["label"] == 0 else highlighted_spans(ex)) for ex in shots}
+    report = {"model": a.model, "shots": a.shots,
+              "exemplars": [{"id": ex["id"], "claim": ex["claim"], "label": ex["label"], "highlights": ex_hl[ex["i"]]} for ex in shots]}
+
+    def with_shots(context, question, answers):
+        """the question after the exemplars: for every exemplar the same question with its answer (a list of
+        (question, answer) pairs), all as user / assistant turns of the chat template"""
+        turns = []
+        for ctx, pairs in zip(ex_ctx, answers):
+            for q, ans in pairs:
+                shown = think_open + a.prefill + ans if a.prefill else ans       # the exemplar answers start as the model should
+                turns += [{"role": "user", "content": ctx + "\n\n" + q}, {"role": "assistant", "content": shown}]
+        turns.append({"role": "user", "content": context + "\n\n" + question})
+        return tok.apply_chat_template(turns, tokenize=False, add_generation_prompt=True, enable_thinking=False) + a.prefill
+
+    DUMP = {"model": a.model, "shots": a.shots, "prefill": a.prefill, "protocols": {}, "exemplars": report["exemplars"]} if a.dump else None
+    saved = {}
     for protocol in ("R", "O"):
         prem = [premise_eval(it, protocol) for it in evals]
-        heads = [chat(CONTEXT.format(evidence=p, claim=it["claim"])) for p, it in zip(prem, evals)]
-        res, out = {}, {}
+        heads = [CONTEXT.format(evidence=p, claim=it["claim"]) for p, it in zip(prem, evals)]   # the shared context
+        # the three prompt lists of this evidence condition
+        p_claim = p_hl = None
         if "claim" in parts:
+            p_claim = [with_shots(h, CLAIM_Q, [[(CLAIM_Q, LETTER[ex["label"]])] for ex in shots]) for h in heads]
+        if "highlight" in parts:
+            p_hl = [with_shots(h, HIGHLIGHT_Q, [[(HIGHLIGHT_Q, json.dumps(ex_hl[ex["i"]]))] for ex in shots]) for h in heads]
+        rows, words, p_tok = None, None, None
+        if "token" in parts:
+            rows, words, p_tok = [], [], []
+            for i, r in enumerate(ann):
+                for k, w in enumerate(evals[r]["tokens"]):
+                    if is_content(w):
+                        rows.append(i)
+                        words.append(k)
+                        p_tok.append(with_shots(heads[r], TOKEN_Q.format(w=w), [[(TOKEN_Q.format(w=w_), ans) for w_, ans in exemplar_tokens(ex)]
+                                                                               for ex in shots]))
+        if DUMP is not None:
+            DUMP["protocols"][protocol] = {"claim": p_claim, "highlight": p_hl, "token": p_tok}
+            print(f"[{name}] {protocol}: prompts written (claim {len(p_claim)}, highlight {len(p_hl)}, token {len(p_tok)})", flush=True)
+            continue
+        res, out = {}, {}
+        if p_claim is not None:
             t0 = time.time()
-            probs = first_token_scores([h + "\n\n" + CLAIM_Q for h in heads], ["A", "B", "C"])
+            probs = first_token_scores(p_claim, ["A", "B", "C"])
             res["claim_probs"] = probs
             s = probs[:, 0]                                           # P(A) = P(SUPPORTED)
             pred3 = 2 - probs.argmax(1)                                # data labels: 0 not, 1 partially, 2 supported
@@ -171,9 +274,9 @@ def main():
                 "AUROC": float(roc_auc_score(yt, s[test])), "3-way macro-F1": macro_f3(y, pred3, test),
                 "3-way Acc": float((pred3[test] == y[test]).mean())}
             print(f"[{name}] {protocol} claim: {n} prompts in {time.time()-t0:.0f}s", flush=True)
-        if "highlight" in parts:
+        if p_hl is not None:
             t0 = time.time()
-            texts = generate([h + "\n\n" + HIGHLIGHT_Q for h in heads], max_new_tokens=80)
+            texts = generate(p_hl, max_new_tokens=80)
             spans = []
             for txt, it in zip(texts, evals):
                 m = re.search(r"\[.*\]", txt, re.S)
@@ -202,16 +305,9 @@ def main():
                 "recall": float((tsb[ct] & tok_true[ct]).sum() / max(1, tok_true[ct].sum()))}
             print(f"[{name}] {protocol} highlight: {n} prompts in {time.time()-t0:.0f}s; "
                   f"non-empty on {int(flags.sum())}/{n} subclaims", flush=True)
-        if "token" in parts:
+        if p_tok is not None:
             t0 = time.time()
-            rows, words, prompts = [], [], []
-            for i, r in enumerate(ann):
-                for k, w in enumerate(evals[r]["tokens"]):
-                    if is_content(w):
-                        rows.append(i)
-                        words.append(k)
-                        prompts.append(heads[r] + "\n\n" + TOKEN_Q.format(w=w))
-            py = first_token_scores(prompts, ["yes", "no", "Yes", "No"])
+            py = first_token_scores(p_tok, ["yes", "no", "Yes", "No"])
             p_yes = py[:, 0] + py[:, 2]
             res["token_rows"], res["token_words"], res["token_p_yes"] = np.array(rows), np.array(words), p_yes
             sc = np.full(len(tok_true), np.nan)
@@ -219,16 +315,21 @@ def main():
             ct = on_test & content
             out["per-token yes/no (test, content tokens)"] = {
                 "AP": float(average_precision_score(tok_true[ct], sc[ct])), "AUROC": float(roc_auc_score(tok_true[ct], sc[ct]))}
-            print(f"[{name}] {protocol} token: {len(prompts)} prompts in {time.time()-t0:.0f}s", flush=True)
+            print(f"[{name}] {protocol} token: {len(p_tok)} prompts in {time.time()-t0:.0f}s", flush=True)
         saved[protocol] = res
         report[protocol] = out
         print(f"[{name}] {protocol}:", json.dumps(out, default=float), flush=True)
+    if DUMP is not None:
+        DUMP["token_rows"], DUMP["token_words"] = rows, words
+        with open(a.dump, "w", encoding="utf-8") as f:
+            json.dump(DUMP, f)
+        print("wrote", a.dump, flush=True)
+        return
     for protocol, res in saved.items():
         np.savez_compressed(os.path.join(HERE, f"llm_{name}_{protocol}.npz"), **res)
     with open(os.path.join(HERE, f"llm_{name}.json"), "w", encoding="utf-8") as f:
         json.dump(report, f, indent=1, default=float)
     print("wrote", os.path.join(HERE, f"llm_{name}.json"), flush=True)
-
 
 if __name__ == "__main__":
     main()

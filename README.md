@@ -61,6 +61,15 @@ Every run writes the scores of every epoch to `token/build/<name>_ep<k>_<R|O>.np
 `O`: oracle evidence). `token/README.md` lists the commands for all models of the paper, including the
 large encoder, the ablations and the baselines.
 
+Two settings were added in revision: the joint model trained on the BM25 pool of every subclaim (`bash token/run_pools.sh`),
+and the LLM with four exemplars from the training split:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 $LLM_PY token/llm/llm_baseline.py --shots 4 --batch 8 --tag _fewshot     # about 40 minutes
+```
+
+where `$LLM_PY` is a Python with `transformers` 4.57 or later (Qwen3 is not in 4.49).
+
 ## Main results
 
 WiCE test set, means over three seeds, BM25 evidence.
@@ -71,6 +80,7 @@ WiCE test set, means over three seeds, BM25 evidence.
 | Joint model, large encoder | 87.0 | 85.8 | 86.5 |
 | Claim-level three-way head, base encoder | 85.7 | 83.4 | — |
 | Deletion attribution with a fine-tuned binary head (greedy) | — | — | 70.3 |
+| Qwen3-8B, four examples from the training split | 82.3 | 80.6 | 74.2 |
 | Qwen3-8B, zero shot | 79.6 | 75.9 | 50.3 |
 
 The subclaim score is the mean support of the three least supported tokens; a claim is scored by the minimum

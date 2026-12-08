@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Diagnostics behind the analysis of the subclaim-level loss (paper Section "Analysis" and its appendix).
 
-1. Training dynamics (BM25 evidence, test set, every epoch): token detection AP on the content tokens of the
-   annotated partially supported test subclaims, and the share of content tokens flagged at a probability of 0.5
-   by label group -- not supported subclaims (every token), annotated partially supported subclaims (highlighted /
-   not highlighted tokens), supported subclaims (every token) -- for the joint model with each subclaim-level
-   objective, for the token head with each labelling of the not supported subclaims, and for the large joint
-   model with and without the subclaim-level loss.
+1. Training dynamics (BM25 evidence, every epoch), computed on the development set ("dynamics_dev", the numbers of
+   the paper's figures: looking at how a model trains needs no test data) and on the test set ("dynamics"):
+   token detection AP on the content tokens of the annotated partially supported subclaims, and the share of
+   content tokens flagged at a probability of 0.5 by label group -- not supported subclaims (every token),
+   annotated partially supported subclaims (highlighted / not highlighted tokens), supported subclaims (every
+   token) -- for the joint model with each subclaim-level objective, for the token head with each labelling of
+   the not supported subclaims, for the large joint model with and without the subclaim-level loss, and for the
+   models trained with a transport token loss.
 2. Deletion attribution with the fine-tuned claim-level scorers: per annotated test subclaim, the number of tokens
    whose removal raises the support (single deletion), the number of tokens removed by greedy deletion, against the
    number of highlighted tokens; the per-subclaim average precision of single deletion and the ceiling that a
    conjunctive scorer would have.
 3. Aggregators at inference (base joint model): supported test subclaims with a flagged token whose three least
    supported tokens still average to 0.5 or more.
-Output: build/diagnostics.json
+Output: build/dynamics.json
 """
 import collections
 import json
@@ -31,6 +33,7 @@ from summarize import tune  # noqa: E402
 
 BUILD = os.path.join(HERE, "build")
 SEEDS, EPOCHS = (0, 1, 2), (1, 2, 3, 4, 5)
+SPLITS = ("dev", "test")
 FAMILIES = collections.OrderedDict([          # label -> file prefix ({} = seed)
     ("soft-minimum, tau = 0.1", "joint_ntall_s{}"),
     ("soft-minimum, tau = 0.01", "joint_ntall_s{}_tau01"),
@@ -57,16 +60,11 @@ GROUPS = ("not supported", "partially supported: highlighted", "partially suppor
 def main():
     items, _ = build_examples()
     ev = [it for it in items if it["split"] != "train"]      # row k of a cache is example k
-    test = [r for r, it in enumerate(ev) if it["split"] == "test"]
+    split_rows = {s: [r for r, it in enumerate(ev) if it["split"] == s] for s in SPLITS}
+    test = split_rows["test"]
     content = [np.array([is_content(t) for t in it["tokens"]], bool) for it in ev]
     hl = [np.array(it["toklab"]) > 0.5 if it["toklab"] is not None else None for it in ev]
-    ann_test = [r for r in test if ev[r]["label"] == 1 and hl[r] is not None]
-    rows = {
-        "not supported": [r for r in test if ev[r]["label"] == 0],
-        "partially supported: highlighted": ann_test,
-        "partially supported: not highlighted": ann_test,
-        "supported": [r for r in test if ev[r]["label"] == 2],
-    }
+    ann = {s: [r for r in split_rows[s] if ev[r]["label"] == 1 and hl[r] is not None] for s in SPLITS}
 
     def mask(r, group):
         if group == "partially supported: highlighted":
@@ -80,38 +78,49 @@ def main():
         return float((q[m] >= 0.5).mean()) if m.any() else np.nan
 
     # ---------------------------------------------------------------- 1. training dynamics
-    truth = np.concatenate([hl[r][content[r]] for r in ann_test])
-    dyn, missing = {}, []
-    for label, prefix in FAMILIES.items():
-        per_seed = collections.defaultdict(dict)           # seed -> epoch -> numbers
-        for sd in SEEDS:
-            for ep in EPOCHS:
-                path = os.path.join(BUILD, "%s_ep%d_R.npz" % (prefix.format(sd), ep))
-                if not os.path.exists(path):
-                    missing.append(os.path.basename(path))
-                    continue
-                z = np.load(path)
-                assert list(z["index"]) == [it["i"] for it in ev], "cache rows must align with the evaluation examples"
-                p, off = z["tokprob"].astype(np.float64), z["tokoff"]
-                q = {r: 1 - p[off[r]:off[r + 1]] for r in test}
-                per_seed[sd][ep] = {
-                    "AP content": float(average_precision_score(truth, np.concatenate([q[r][content[r]] for r in ann_test]))),
-                    "flagged share": {g: float(np.nanmean([flagged_share(q[r], r, g) for r in rows[g]])) for g in GROUPS},
-                }
-        if not per_seed:
-            continue
-        epochs = sorted(set.intersection(*[set(v) for v in per_seed.values()]))
-        out = {}
-        for ep in epochs:
-            v = [per_seed[sd][ep] for sd in per_seed]
-            out[ep] = {"AP content": {"mean": float(np.mean([x["AP content"] for x in v])),
-                                      "seeds": [x["AP content"] for x in v]},
-                       "flagged share": {g: {"mean": float(np.mean([x["flagged share"][g] for x in v])),
-                                             "seeds": [x["flagged share"][g] for x in v]} for g in GROUPS}}
-        dyn[label] = {"seeds": len(per_seed), "epochs": out}
-        print("%-36s seeds %d epochs %s" % (label, len(per_seed), epochs))
-    for name in missing:
-        print("missing (family skipped or incomplete):", name)
+    def dynamics(split):
+        """every epoch of every family on one evaluation split"""
+        rs, ann_s = split_rows[split], ann[split]
+        rows = {"not supported": [r for r in rs if ev[r]["label"] == 0],
+                "partially supported: highlighted": ann_s,
+                "partially supported: not highlighted": ann_s,
+                "supported": [r for r in rs if ev[r]["label"] == 2]}
+        truth = np.concatenate([hl[r][content[r]] for r in ann_s])
+        dyn, missing = {}, []
+        for label, prefix in FAMILIES.items():
+            per_seed = collections.defaultdict(dict)           # seed -> epoch -> numbers
+            for sd in SEEDS:
+                for ep in EPOCHS:
+                    path = os.path.join(BUILD, "%s_ep%d_R.npz" % (prefix.format(sd), ep))
+                    if not os.path.exists(path):
+                        missing.append(os.path.basename(path))
+                        continue
+                    z = np.load(path)
+                    assert list(z["index"]) == [it["i"] for it in ev], "cache rows must align with the evaluation examples"
+                    p, off = z["tokprob"].astype(np.float64), z["tokoff"]
+                    q = {r: 1 - p[off[r]:off[r + 1]] for r in rs}
+                    per_seed[sd][ep] = {
+                        "AP content": float(average_precision_score(truth, np.concatenate([q[r][content[r]] for r in ann_s]))),
+                        "flagged share": {g: float(np.nanmean([flagged_share(q[r], r, g) for r in rows[g]])) for g in GROUPS},
+                    }
+            if not per_seed:
+                continue
+            epochs = sorted(set.intersection(*[set(v) for v in per_seed.values()]))
+            out = {}
+            for ep in epochs:
+                v = [per_seed[sd][ep] for sd in per_seed]
+                out[ep] = {"AP content": {"mean": float(np.mean([x["AP content"] for x in v])),
+                                          "seeds": [x["AP content"] for x in v]},
+                           "flagged share": {g: {"mean": float(np.mean([x["flagged share"][g] for x in v])),
+                                                 "seeds": [x["flagged share"][g] for x in v]} for g in GROUPS}}
+            dyn[label] = {"seeds": len(per_seed), "epochs": out}
+            print("%-5s %-36s seeds %d epochs %s" % (split, label, len(per_seed), epochs))
+        for name in missing:
+            print("%-5s missing (family skipped or incomplete): %s" % (split, name))
+        sizes = {g: {"subclaims": len(rows[g]), "tokens": int(sum(mask(r, g).sum() for r in rows[g]))} for g in GROUPS}
+        return dyn, sizes
+
+    dyn = {s: dynamics(s) for s in SPLITS}
 
     # ---------------------------------------------------------------- 2. deletion attribution
     delet = {}
@@ -179,9 +188,9 @@ def main():
     print("aggregators at inference (supported test subclaims):", json.dumps(aggregators))
 
     with open(os.path.join(BUILD, "dynamics.json"), "w", encoding="utf-8") as f:
-        json.dump({"dynamics": dyn, "deletion": delet, "aggregators": aggregators,
-                   "groups": {g: {"subclaims": len(rows[g]),
-                                  "tokens": int(sum(mask(r, g).sum() for r in rows[g]))} for g in GROUPS}},
+        json.dump({"dynamics": dyn["test"][0], "dynamics_dev": dyn["dev"][0],
+                   "deletion": delet, "aggregators": aggregators,
+                   "groups": dyn["test"][1], "groups_dev": dyn["dev"][1]},
                   f, indent=1, default=float)
     print("wrote build/dynamics.json")
 

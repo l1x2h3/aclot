@@ -50,7 +50,7 @@ WiCE 的标注协议本来就是这样定义的（Kamoi 等，2023，附录 B）
 
 1. **partially_supported 子声明必须进训练信号。** 训练不含它们时模型放过了太多：加进去之后子声明二分类 F1 +2.3 [+1.0, +3.8]，准确率 +3.4。
 2. **token 级支持对声明级判断有小收益。** 18 组“种子对种子”比较（token 头对三分类头）里 token 头的 F1 有 14 组更高，只有 2 组显著，最大 1.6。base 合并模型内部 token 头对三分类头 6 组全高；large 上只有 3/6。整句声明准确率 0.831 → 0.853（base），0.840 → 0.845（large）。
-3. **token 定位是主要收益。** 实词 AP：base 合并模型 0.845，large 合并模型 0.865；最强的删除法归因 0.703（单次删除 0.632）；Qwen3-8B 零样本 0.503，低于词汇基线 0.524。
+3. **token 定位是主要收益。** 实词 AP：base 合并模型 0.845，large 合并模型 0.865；最强的删除法归因 0.703（单次删除 0.632）；Qwen3-8B 零样本 0.503，低于词汇基线 0.524；12-06 加的 4-shot 是 0.742（见“12-06”一节），高于删除法归因，仍比 token 头低 10 点。下面的两张表还是 12-02 的版本，少样本的行以 `build/readme_tables.md` 为准。
 4. **子声明级损失降低定位。** 见上。四种（乘积、硬最小、soft-min τ=0.01/0.1）都降低，越要求“多标”降得越多。
 5. **换大编码器对验证和定位都有帮助**，验证上的优势不大（F1 87.0 对 86.9，三分类头）。
 6. **NOT 子声明的 token 标签是一组取舍**（token 头单独）：全标为不支持 86.5 / 85.1、AP 71.0；不标 85.6 / 83.8、AP 84.2。
@@ -202,15 +202,71 @@ WiCE 的标注协议本来就是这样定义的（Kamoi 等，2023，附录 B）
 
 一个核对过的事实：position 和 encoder-state 训出的模型预测几乎相同（token 支持度相关 0.999），而它们与 0/1 模型的相关是 0.89–0.97。我单独验证过三种代价给出的梯度确实不同（position 与 encoder-state 的梯度相关 0.85–0.90，各自与 0/1 是 0.6–0.8），所以不是代价传错，而是两种“几何”代价学到的模型就是几乎一样。
 
+## 12-06 按审稿意见（`../paper/review/review1.md`）补的实验
+
+审稿意见里的两条数学更正（命题 1 的不等式方向、命题 2 需要双边单位元）都成立，证明已同步。其余意见做了四件事，全部是 test、3 个种子均值（LLM 除外）。
+
+**1. 训练证据的对照（`run_pools.sh`，`train.py --train-pools bm25`）。** 原来的训练里，supported / partially 子声明用含金标句的 oracle 池，not supported 子声明用 BM25 池；审稿人担心模型学到“证据长得像 BM25 结果 → not supported”的捷径。把全部子声明都改用 BM25 池训练（名字后缀 `_bm25`，large 是 `_large_bm25`）：
+
+| 合并模型 | 子声明 F1，BM25 | AP，BM25 | AP，Oracle |
+| --- | --- | --- | --- |
+| base：论文设置 | 86.0 | 84.5 | 85.4 |
+| base：全部用 BM25 池 | 85.6 | 84.8 | 86.1 |
+| large：论文设置 | 87.0 | 86.5 | 87.1 |
+| large：全部用 BM25 池 | 87.1 | 84.0 | 84.6 |
+
+子声明 F1 最多差 0.4 点，配对区间都含 0：没有捷径效应。token AP 上 base 持平（+0.3 / +0.7），large 低 2.5 点。论文保持原设置，附录 G 报告这个对照。
+
+**2. LLM 基线加了少样本（`llm/llm_baseline.py --shots 4 --tag _fewshot`）。** 四个示例来自训练集，按固定规则选（6–12 个 token、尽量接近 9 个、oracle 证据不超过 650 字符）：一条 supported、两条 partially supported（高亮 1–2 个 / 3–4 个 token）、一条 not supported；per-token 问题对每条示例问 1–2 个实词。零样本 → 少样本：
+
+| Qwen3-8B | 子声明 F1 | Acc | 声明级 F1 / Acc | token AP（实词，per-token 问法） | token AP（实词，列片段） |
+| --- | --- | --- | --- | --- | --- |
+| 零样本，BM25 | 79.6 | 75.9 | 56.9 / 71.8 | 50.3（低于词面基线 52.4） | 46.4 |
+| 4-shot，BM25 | 82.3 | 80.6 | 64.5 / 79.6 | 74.2 | 48.9 |
+| 零样本，Oracle | 81.4 | 76.2 | 61.5 / 75.1 | 52.0 | 46.7 |
+| 4-shot，Oracle | 85.6 | 83.8 | 71.1 / 83.0 | 79.6 | 48.7 |
+
+少样本的 LLM 在 token AP 上已经高于删除法归因（70.3），比论文的 token 头（84.5）低 10.2 点，配对 bootstrap 的区间是 [5.2, 15.1]（Oracle 上 85.4 对 79.6，差 5.7 [1.8, 9.9]）。论文的主表、摘要、引言、Limitations 都按少样本的数字改了；更大的模型（Qwen3-32B 约 65 GB，本机出口 2.4 MB/s 要 7 个多小时）没有下载，待用户定。
+
+**3. bootstrap 置信区间与声明级检验（`summarize.py` → `summary.json` 的 `intervals`、`claim_tests`、`token_baseline_tests`）。** 主模型每个指标都给了 95% 区间：2000 次重抽样，子声明级按测试子声明抽、声明级按测试声明抽、token AP 按 105 条标注子声明抽，各种子用同一组抽样（区间描述的是测试集，不是种子波动）。区间很宽：合并模型的子声明 F1 半宽 2.1、声明级准确率 3.4、token AP 4.8 点。声明级配对检验（合并模型 token 头 − 声明级三分类头）：base 在 BM25 上 +2.2 [−0.1, +4.7]，Oracle 上 +3.0 [+1.0, +4.9]；large 是 +0.6 [−1.5, +2.5] 和 +0.9 [−0.8, +2.7]。只有 base + Oracle 的区间不含 0。论文 §5.3 和 Limitations 照此写（摘要里“whole claims 上更清楚”改成了“略高”）。
+
+**4. 训练动态改在 dev 上算（`diagnostics.py` → `dynamics.json` 的 `dynamics_dev`）。** 两张动态图和正文引用的逐轮数字（子声明级损失那一节）都换成 dev（124 条标注子声明），test 的数字仍在 `dynamics.json` 的 `dynamics` 里。趋势与 test 一致：τ=0.1 的 AP 从第 1 轮的 73.3 掉到第 5 轮的 66.6，不带损失的是 72.5 → 74.0。删除法基线的评分器（二分类头 dev AP 0.653，三分类头 0.592–0.601）在 dev 上也站得住。
+
+其他改动：论文按审稿人的修订稿（`main2.tex`，已并入 `main.tex`）重排，正文仍收在 8 页内（表 5 和表 6 合并成一张消融表挪到附录，图 2 留在正文）；`make_tables.py` 新增区间表、聚合器到声明级的表、证据池对照表、少样本示例表；`fetch_refs.py` 新增 9 条文献（NeurIPS 官方 BibTeX 和 COLM 场地也接进去了），全部 45 条重新解析；e-SNLI 实际发表在 NeurIPS 2018（不是 NAACL），FAVA 的正式题目是 *Fine-grained Hallucination Detection and Editing for Language Models*（COLM 2024）。
+
+## 12-07 换主分数 + LLM 基线重跑
+
+**1. 子声明分数换成最小值（用户 12-06 定；原结果保留作补充）。** `summarize.py --score min|low3`（默认 min，即理论推的最小值）；`build/summary.json` 是 min，`build/summary_low3.json` 是旧的“三个最不支持 token 的均值”，两个都进论文：min 是正文，low3 进附录 G（supplement 表）。变化：子声明级 token 头对三分类头从“14/18 胜”缩到“11/18 胜”（BM25 上 3 个种子全胜、Oracle 上 6 组里胜 2），声明级反而更干净——base 合并模型声明级准确率 +2.4 [+0.3, +4.6]（BM25）和 +2.5 [+0.5, +4.6]（Oracle），区间都不含 0；large 不显著。论文的叙事重心相应改成本地化（token AP）+ 声明级 + “粗粒度标签教不会定位”，子声明级如实写成“相当”。
+
+**2. LLM 基线重跑（提示词修错 + 三个模型）。** 12-06 发现 `llm_baseline.py` 的“共享上下文”单独套了一遍对话模板（问题落在 assistant 头之后），4-shot 的示例轮也是拼的；旧输出（零样本 AP 50.3“低于词面基线”、4-shot 74.2）**作废**，存档在 `llm/_stale_promptformat/`（含说明）。现在的实现：上下文和问题同进 user 轮；`--dump` 只写提示词（`build/llm_prompts_*.json`），`vllm_run.py` 用 vLLM 跑（`--prefill "</think>\n\n"` 给 QwQ 这类没有非思考模式的推理模型；`--parts` 只跑一部分问题并更新文件；highlight 答案用 JSON 语法约束解码）；`run_large_llm_queue.sh` 一次跑完全部。三个模型（都在本机磁盘上）：Qwen3-8B（`/mnt/sda/lixh/ACL_OT/models/Qwen3-8B`）、Mixtral-8x7B-Instruct-AWQ（/mnt/sda，4bit）、QwQ-32B（/mnt/sda，62 GB bf16 → vLLM 在线 FP8，两卡，40 个注意力头不允许 3 卡 TP）。**分数已核**：`xcheck_vllm_probs.py` 对 40 条提示用 HF transformers 和 vLLM 各算一遍首 token 概率，最大差 0.12、平均 0.005、argmax 40/40 一致；大模型的 one-hot 分布（Qwen3-8B 4-shot 68%、两个大模型 ≈90% 的提示上概率集中在一个字母）是模型的性质，不是提取 bug；QwQ-32B 的 P(A) 只有两个取值，声明级分数接近二元决策。
+
+新数字（test，实词 token AP，per-token 问法）：Qwen3-8B 零样本 61.0、4-shot **78.6**（Oracle 82.6）；Mixtral-8x7B 最好 52.7（4-shot 反而掉到 43.6）；QwQ-32B 39–41。token 头（min 分数，不受影响）84.5 / large 86.5：对最强 LLM 的配对差 BM25 +5.9 [+1.7, +10.3]、Oracle +2.8 [−1.0, +6.5]（区间含 0，Oracle 上 4-shot 8B 与 token 头打平）。删除法 70.3（+14.2 [+8.3, +20.0]）。声明级 LLM 差得多（F1 47–68 对 73–80）。
+
+**3. 论文按 min + 新基线改完**（`../paper/main.pdf` 23 页，正文到 Conclusion 仍在第 8 页；0 超宽、0 未定义）：题目改单句 *Localising Unsupported Tokens in Real-World Claims*，摘要删短重写，叙事重排（本地化 → 粗粒度标签 → 声明级 → 前置条件），新增 AI 使用声明一节（作者负责），附录 G = 旧分数的 supplement 表、附录 K = 全部 LLM 基线的表。
+
+## 12-07/08 第二数据集（RAGTruth，review2 第 8 条）
+
+用户点头后做的。数据：`/mnt/sda/lixh/ACL_OT/data/ragtruth`（MIT；17,790 条回答，test 2,700；14,289 个词级幻觉 span 全部核对过字符偏移）。协议：幻觉 span 读作“这些 token 无支持”，评测 = 整个 test split 的 token 汇成一个排序，AP 按实词；零样本 = 论文模型原样跑（epoch 用论文的 dev-AP epoch），不训练不调参；域内 = 在 RAGTruth 训练集上用同样架构重训（fit 13,509 / dev 1,505 按 source 分组防泄漏，76 条超长丢弃），epoch 按 dev token AP（约 0.17–0.18）。
+
+**零样本：全部失败**（随机 4.2）：token 头 base 8.3–9.0、large 7.9–8.9，删除法 4.3（=随机），词面 5.9，最强是 Qwen3-8B 4-shot per-token 提问 13.4（300 条子采样）。方向对（幻觉 token 的平均无支持分是其余的 ~2.5 倍）但排序不可用：域差在每一处（自由生成的回答 vs 抽取式子声明；检索段落/表格 vs 引用网页；384 输入装不下全部证据；subtle conflict 类标签）。
+
+**域内：架构迁移成功，论文的核心排序在第二个数据集复现**。test 实词 AP：RAGTruth 训练的 joint 模型 **31.6 / 33.2 / 31.6**（三种子，dev token AP 0.17–0.18 选轮），删除法（同样在 RAGTruth 上训练的回答级头）**5.0**（=随机），LLM 4-shot 提问 13.4。“token 级监督教定位、声明级头教不会”的结论域内成立；零样本全败的对照也如实写进附录 L。论文附录 L 的表由 `make_ragtruth.py` 从 `build/ragtruth.json` + `build/ragtruth_indomain.json` 生成（宏在 `macros_ragtruth.tex`）。完成的事：
+- `ragtruth_eval.py`（加载+对齐断言+clamping 370 subwords+joint/lexical/deletion 打分+汇总；`--indomain` 用域内 checkpoint；输出分 `ragtruth.json`/`ragtruth_indomain.json`）
+- `ragtruth_train.py`（joint = token BCE + 回答级 BCE；claim = 只有回答级头；三种子；检查点 + `ragtruth_epochs.json`）
+- `ragtruth_del_run.py`（删除法 runner）；`llm/ragtruth_llm.py`（LLM 子采样提示 + vLLM 打分 + --agg）
+- 论文：附录 L（表 + 文本）、§5.4 指引句、Limitations 首段改写、§C 训练配方一句、`make_ragtruth.py`（表 + `macros_ragtruth.tex`）
+
+教训重申（[[verify-code-after-writing]]）：`ragtruth_llm.py` 和 `ragtruth_train.py` 的初稿都是一次成型写坏的（`walrus :=`、`OneSched — placeholder` 之类），`ragtruth_eval.py` 的 main() 被补丁搅乱后整函数重写；这轮每个文件都靠“写完立刻 pyflakes + import/冒烟”才兜住。`ragtruth_del_run.py` 单独成文件是因为 setsid+heredoc 的 stdin 会被 `< /dev/null` 顶掉。
+
 ## 缺口与待定
 
 - 只有 WiCE 一个数据集。
-- LLM 基线只有本地的 Qwen3-8B 零样本；没有 API 模型（原论文的 GPT-4 在 100 条金标证据上是 0.911 / 0.920）。
+- LLM 基线是三个本机开源模型（Qwen3-8B、Mixtral-8x7B-AWQ、QwQ-32B-FP8），零样本和 4-shot；没有 API 模型（原论文的 GPT-4 在 100 条金标证据上是 0.911 / 0.920）。
 - 和原论文的对比不对等（模型、检索器、子声明划分）。
 - token 头相对声明级头的收益在声明级任务上很小（18 组里 14 胜，2 组显著），large 上不成立（3/6）。
 - 主模型（不带子声明级损失）在 large 上子声明 F1 比带损失低 0.7；这是取舍，论文和 Limitations 里写明了。
-- 传输损失只试了一个价格（τ = 0.5）、一个权重（1）和三种代价，没有调参；在这个设置下没有提升（见上）。是否保留附录 B、要不要再调参，待用户定。
-- test 集在开发过程中被反复查看（包括坏标签版本的结果），全部结果应视为探索性。
+- 传输损失只试了一个价格（论文里记作 ρ = 0.5）、一个权重（1）和三种代价，没有调参；在这个设置下没有提升（见上）。用户 12-03 同意保留为附录 B（负结果）。
+- test 集在开发过程中被反复查看（包括坏标签版本的结果），全部结果应视为探索性。12-06 起动态图和逐轮数字用 dev；论文的子声明分数仍是“三个最不支持 token 的均值”，理论推的是最小值——两者在子声明级最多差 1.0 点，声明级 F1 差 2.4、准确率差 1.5（两个方向都有，附录 F 有对照表）。主结果要不要换成最小值，待用户定。
 - ARR 的要求：每位作者都要有带 ORCID 的 OpenReview 档案；从 2026 年 10 月起只有带“服务贡献者”的投稿保证送审（每人最多 2 篇）；Responsible NLP 清单单独提交（截稿后 48 小时内）；AI 写作/编码辅助必须在清单里披露。
 - 作者名单、AI 使用声明、是否公开代码：待用户定。ARR 页面上 ACL 2027 只写了“2027 年 1 月”，具体日期要再确认。
 
@@ -241,6 +297,7 @@ for s in 0 1 2; do
 done
 bash run_objectives.sh          # 主模型（large，不带损失）+ 子声明级损失的另外三种聚合（硬最小、乘积、τ=0.01），各 3 个种子；0、1、2 号卡并行，约 40 分钟
 bash run_transport_v2.sh       # 传输 token 损失：base 7 种、large 2 种，各 3 个种子；0、1、2 号卡并行，约 1.5 小时（12-03 的全部结果）
+bash run_pools.sh               # 对照：全部子声明用 BM25 池训练的合并模型，base 和 large，各 3 个种子；0、1、2 号卡并行，约 20 分钟（12-06）
 CUDA_VISIBLE_DEVICES="" $PY check_transport.py    # 传输损失自检：对独立形式、有限差分、闭式解、极小质量，约 2 分钟
 CUDA_VISIBLE_DEVICES=0 $PY train.py --model claim-nli --seed 0
 CUDA_VISIBLE_DEVICES=0 $PY train.py --model claim-nli+P --seed 0 --save      # 删除法基线要权重
@@ -255,11 +312,15 @@ for t in all none; do CUDA_VISIBLE_DEVICES=0 $PY train.py --model token --n-toke
 CUDA_VISIBLE_DEVICES=0 $PY attribution.py
 CUDA_VISIBLE_DEVICES=0 $PY attribution.py --ckpt /mnt/sda/lixh/ACL_OT/models/tok/claim-nli+P_ntall_s0_ep2 --kind nli
 CUDA_VISIBLE_DEVICES=0 $PY attribution.py --ckpt /mnt/sda/lixh/ACL_OT/models/tok/claim-3way_ntall_s0_ep4 --kind 3way
-CUDA_VISIBLE_DEVICES=0 /mnt/sda/lixh/venvs/llm/bin/python llm/llm_baseline.py    # 约 12 分钟
+CUDA_VISIBLE_DEVICES=0 /mnt/sda/lixh/venvs/llm/bin/python llm/llm_baseline.py    # 零样本（transformers 路径），约 12 分钟
+CUDA_VISIBLE_DEVICES=0 /mnt/sda/lixh/venvs/llm/bin/python llm/llm_baseline.py --shots 4 --batch 8 --tag _fewshot    # 4-shot
+# 12-07 起论文用的路径：提示词用 transformers 环境写、模型用 vLLM 环境跑（三个模型、两种问法、两种证据，约 1 小时）
+LLMPY=/mnt/sda/lixh/venvs/llm/bin/python VLLMPY=/mnt/sda/lixh/venv312/bin/python bash llm/run_large_llm_queue.sh
 
 CUDA_VISIBLE_DEVICES="" $PY evaluate.py                                     # 逐模型逐轮次的全部指标（约 25 分钟）
-CUDA_VISIBLE_DEVICES="" $PY summarize.py                                    # 种子均值 + 配对 bootstrap + token 级表
-CUDA_VISIBLE_DEVICES="" $PY diagnostics.py                                  # 训练动态、删除法诊断 → build/dynamics.json
+CUDA_VISIBLE_DEVICES="" $PY summarize.py                                    # min 分数：种子均值 + 配对 bootstrap + 区间 + 声明级检验（约 4 分钟）
+CUDA_VISIBLE_DEVICES="" $PY summarize.py --score low3                       # 旧分数（论文附录 G 的 supplement），写 summary_low3.json
+CUDA_VISIBLE_DEVICES="" $PY diagnostics.py                                  # 训练动态（dev 和 test）、删除法诊断 → build/dynamics.json
 cd ../paper && bash build.sh
 ```
 
@@ -270,15 +331,19 @@ cd ../paper && bash build.sh
 | 文件 | 内容 |
 | --- | --- |
 | `data.py` | 子声明、token 标签对齐（带字符级断言）、证据构造、未启用的反事实增强 |
-| `train.py` | 五类模型的训练与逐轮打分缓存；`--sub-agg`、`--tau`、`--lambda-min` 控制子声明级损失 |
+| `train.py` | 五类模型的训练与逐轮打分缓存；`--sub-agg`、`--tau`、`--lambda-min` 控制子声明级损失；`--train-pools bm25` 换训练证据 |
 | `run_objectives.sh` | 子声明级损失三种聚合变体 + large 不带损失的版本，三卡并行 |
 | `run_transport_v2.sh` | 传输 token 损失的全部运行（base：`_ot01 _otpos _otemb _ot01b _ot01x _otposx _otembx`；large：`_otposx_large _ot01x_large`） |
+| `run_pools.sh` | 对照：`--train-pools bm25`，全部子声明用 BM25 池训练（`_nomin_bm25`、`_nomin_large_bm25`），base 和 large 各 3 个种子 |
 | `check_transport.py` | 传输损失的自检（从 `train.py` 里取出函数来测） |
 | `evaluate.py` | 全部指标的逐轮次计算（二分类、三种推理聚合、原始声明级、token 级） |
-| `summarize.py` | 种子均值、配对 bootstrap、按 dev AP 选轮次的 token 级表（模型名 → 文件前缀的对照表在这里） |
-| `diagnostics.py` | 逐轮 token AP 与各组被标出的实词占比、删除法逐条诊断、推理聚合器的敏感度 |
+| `summarize.py` | 种子均值、配对 bootstrap、按 dev AP 选轮次的 token 级表（模型名 → 文件前缀的对照表在这里）、主模型的 95% bootstrap 区间、声明级配对检验、token 头对训练无关基线的配对检验 |
+| `diagnostics.py` | 逐轮 token AP 与各组被标出的实词占比（`dynamics_dev` 给论文用，`dynamics` 是 test）、删除法逐条诊断、推理聚合器的敏感度 |
 | `attribution.py` | 删除法归因基线，输出 `build/attribution_<评分器>.json` 和逐 token 分数 `attribution_scores_*` |
-| `llm/llm_baseline.py` | Qwen3-8B 零样本基线 |
+| `llm/llm_baseline.py` | LLM 基线：零样本或 `--shots K`；`--dump` 只写提示词；`--prefill` 在生成提示后接一段文本 |
+| `llm/vllm_run.py` | 用 vLLM 跑 dump 出来的提示（多卡 / AWQ / FP8）；`--quant fp8`、`--tp`、`--parts`、首 token 概率按候选集合精确算 |
+| `llm/run_large_llm.sh` / `run_large_llm_queue.sh` | 单个 / 全部 LLM 基线的流水线（写提示 → vLLM → npz） |
+| `llm/_stale_promptformat/` | 12-06 作废的输出：提示词格式有问题（上下文单独过了模板），数字被 12-07 重跑取代 |
 | `build/` | 可再生产物：打分缓存、`summary.json`、`evaluate.json`、`dynamics.json`、`attribution_*.json`、`readme_tables.md`、日志 |
 | `build/_stale_alignbug/` | 12-02 修正前的输出（标签对齐错误），已作废存档 |
 | `build/_stale_signbug/` | 第一版 token 模型的输出：声明级损失里支持度的符号写反，已作废存档 |

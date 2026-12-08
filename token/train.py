@@ -14,6 +14,8 @@ inconsistent gain for max-pooling with them (../pivot/build/withP_summary.json).
   token          token-level support head: BCE per claim token on the labels described in data.py, plus
                  a claim-level BCE on the soft-minimum of the token support probabilities
                  (--sub-agg hard | product: minimum, or product of the supports, instead)
+  --train-pools bm25: every subclaim is trained on its BM25 pool (default "mixed": the gold-containing pool for
+                 supported and partially supported subclaims); the run name gets the suffix _bm25
   --token-loss ot | bce+ot: the per-token BCE is replaced by, or combined with, the cost of transporting the
                  predicted non-support masses onto the highlights (see transport_losses, a linear programme per
                  subclaim; the cost is per token, like the BCE; without highlights the balanced form falls back to
@@ -162,6 +164,9 @@ def main():
                     help="weight of the subclaim-level BCE on the soft-minimum of the token supports (0 = token head trained by token labels only)")
     ap.add_argument("--lambda-claim", type=float, default=0.0,
                     help=">0: one original claim per batch and a BCE on the soft-minimum over the tokens of all its subclaims")
+    ap.add_argument("--train-pools", default="mixed", choices=["mixed", "bm25"],
+                    help="evidence used in training: mixed = the gold-containing pool for supported and partially supported "
+                         "subclaims and the BM25 pool otherwise (default); bm25 = the BM25 pool for every subclaim")
     ap.add_argument("--token-loss", default="bce", choices=["bce", "ot", "bce+ot"],
                     help="token-level loss on annotated subclaims: the per-token BCE (the likelihood of the highlights), the "
                          "cost of transporting the predicted non-support masses onto the highlights, or both")
@@ -209,7 +214,8 @@ def main():
     prem = {}
     for it in items:
         if it["split"] == "train":
-            prem[(it["id"], "train")] = tok(premise_train(it), add_special_tokens=False)["input_ids"]
+            prem[(it["id"], "train")] = tok(premise_train(it) if a.train_pools == "mixed" else premise_eval(it, "R"),
+                                             add_special_tokens=False)["input_ids"]
         else:
             for protocol in ("R", "O"):
                 prem[(it["id"], protocol)] = tok(premise_eval(it, protocol), add_special_tokens=False)["input_ids"]
@@ -261,7 +267,8 @@ def main():
     train = [it for it in items if it["split"] == "train" and (it["label"] != 1 or a.model != "claim-nli")]
     evals = [it for it in items if it["split"] != "train"]
     ot_tag = "" if a.token_loss == "bce" else "_ot" + a.ot_cost + ("b" if a.ot_balanced else "") + ("x" if a.token_loss == "bce+ot" else "")
-    name = f"{a.model}_nt{a.n_tokens}_s{a.seed}{a.tag}{ot_tag}" + ("" if a.base == BASE else "_large")
+    pool_tag = "" if a.train_pools == "mixed" else "_bm25"
+    name = f"{a.model}_nt{a.n_tokens}_s{a.seed}{a.tag}{ot_tag}" + ("" if a.base == BASE else "_large") + pool_tag
     assert a.token_loss == "bce" or kind in ("token", "joint")
     print(f"[{name}] training subclaims {len(train)} (supported {sum(it['label'] == 2 for it in train)}, partially "
           f"{sum(it['label'] == 1 for it in train)}, not_supported {sum(it['label'] == 0 for it in train)}); with token "
