@@ -7,7 +7,7 @@
 
 | 检查清单（target.md §10） | 结论 | 依据 |
 | --- | --- | --- |
-| 1. 数学求解正确 | 通过，但伪代码有两处要改 | 240 个随机实例与 Clarabel 交叉验证：无预算时与闭式解一致（间隙 7.6e-14）；带预算时 max\|ΔΓ\|=3.1e-6、最大对偶间隙 1.7e-9 |
+| 1. 数学求解正确 | 通过 | 240 个随机实例与 Clarabel 交叉验证：无预算时与闭式解一致（间隙 7.6e-14）；带预算时 max\|ΔΓ\|=3.1e-6。12-09 起求解器返回按预算截切后的原始可行方案，停止条件是它的目标值与对偶值之差 ≤ tol·max(1,\|D\|)（证书）：纯扫描的证书 ≤ 2.6e-9，带二阶步（`newton=True`，论文 2 的推论 1）≤ 1.3e-9，精度不变 |
 | 2. 组合机制有效 | 有效，但不是新发现 | 多句证据集显著优于单句（见下表），与 WiCE 原论文 chunk-level ≫ sentence-level 的结论相同 |
 | 3. OT 全局耦合有价值 | **不成立** | 15 种（单元 × 固定预算）组合 × 56 组 (τ, ε)：dev F1 提升 ≥0.003 的配置数为 **0/56** |
 | 4. 鲁棒性（归一化熵 vs 普通熵） | 无差别 | F1 差 ≤0.011 且方向不定 |
@@ -60,7 +60,7 @@ $PY nli_scores.py --merge --nshards 2             # -> build/nli_scores.npz/.jso
 #   CUDA_VISIBLE_DEVICES=0 $PY nli_scores.py --splits train --shard 0 --nshards 2 （分片 1 同理）
 #   $PY nli_scores.py --splits train --merge --nshards 2      # -> build/nli_scores.train.npz/.json
 
-CUDA_VISIBLE_DEVICES="" $PY test_solver.py        # 求解器 vs Clarabel，约 30 秒 -> build/test_solver.json
+CUDA_VISIBLE_DEVICES="" $PY test_solver.py        # 求解器 vs Clarabel（纯扫描 + 二阶步），约 2 分钟 -> build/test_solver.json
 CUDA_VISIBLE_DEVICES="" $PY run_pilot.py          # 主实验，40 进程约 9 分钟 -> build/pilot_results.json, pilot_grid.npz
 CUDA_VISIBLE_DEVICES="" $PY analyse_grid.py       # 对整个网格穷举比较带预算 vs 无预算 -> build/grid_sweep.json
 ```
@@ -72,8 +72,8 @@ CUDA_VISIBLE_DEVICES="" $PY analyse_grid.py       # 对整个网格穷举比较�
 | 文件 | 内容 |
 | --- | --- |
 | `download_assets.py` | 下载 WiCE（GitHub raw，git blob sha1 校验）和 NLI 模型（hf-mirror，LFS sha256 校验） |
-| `solver.py` | CAHOT 原问题、对偶坐标上升求解器、§6 无预算闭式解、cvxpy 参考解 |
-| `test_solver.py` | 随机实例交叉验证、闭式解、定理二上界、§2.1 的 Alice/Bob 例子 |
+| `solver.py` | CAHOT 原问题、对偶坐标上升求解器（`solve_cahot`；`newton=True` 时每轮末尾加 `newton_step` 的二阶步）、`price_bound`、§6 无预算闭式解、cvxpy 参考解 |
+| `test_solver.py` | 随机实例交叉验证（纯扫描与二阶步各一遍：精度、证书、返回方案的可行性、迭代数）、闭式解、定理二上界、§2.1 的 Alice/Bob 例子 |
 | `nli_scores.py` | 候选池构造、子集枚举、NLI 打分缓存 |
 | `run_pilot.py` | 主实验：取 max / 无预算 / 带预算，Q1 组成分析，配对 bootstrap |
 | `analyse_grid.py` | 网格穷举：每个 (τ, ε) 上比较带预算与无预算 |
@@ -84,6 +84,6 @@ CUDA_VISIBLE_DEVICES="" $PY analyse_grid.py       # 对整个网格穷举比较�
 - 只有一个数据集、一个零样本 NLI 模型、子声明级；声明组只用"同一父声明的子声明"这一种自然的成组方式。
 - SciFact、HoVer 没跑。两者都是单条 claim 的数据集，没有天然的声明组，`target.md` 自己也指出这一点。
 - ε ≤ 0.05 时分数小到 1e-40 量级：求解器不是 log-domain 实现，网格必须用 float64 存，这个区间的结论不可靠。
-- 坐标上升收敛有慢尾：随机实例最多 10,092 次迭代（ε=0.05）；WiCE 上 dev 选出的带预算配置平均 1–58 次迭代（固定预算）到 38–122 次（oracle 预算），撞到 1000 次上限的声明组占 0–4%（固定预算）到 3–10%（oracle 预算）。这些解仍然可行，只是没收敛到 1e-5。所以"高效求解器"这一贡献需要加速或收敛速率分析支撑。
-- 伪代码第 4 步"检查原始可行性与对偶间隙"有坑：按字面更新（价格可升可降）时，第 2 步的 Γ 在重算 v 之前会违反声明覆盖约束，间隙会变成负数导致提前停止。`solver.py` 的做法是价格扫描后再做一次 v 块更新，再检验。
+- 纯坐标上升收敛有慢尾：随机实例最多 9,375 次迭代；Data2txt 上 173,544 个 (网格点, record) 里 18,127 个撞到 4,000 次上限。12-09 加的二阶步（`solve_cahot(..., newton=True)`：约化对偶的曲率方向走牛顿步、平方向沿梯度的投影按方向导数求根做线搜索，只在对偶值不下降时接受）去掉了尾巴：随机实例中位 2 次、最多 20 次；Data2txt 全部拿到证书（中位 2 次、99 分位 5 次、最多 110 次）。代价是每步多 O(Kn+n³)，并且没有速率证明（收敛性由推论 1 保证）。
+- 伪代码第 4 步"检查原始可行性与对偶间隙"有坑：按字面更新（价格可升可降）时，第 2 步的 Γ 在重算 v 之前会违反声明覆盖约束，间隙会变成负数导致提前停止。`solver.py` 的做法是价格扫描后再做一次 v 块更新，再检验。 现在的实现按预算截切方案后再算间隙，所以间隙总是原始可行点与对偶值之差。
 - `target.md` 里未核对的引用：TACL 2026 的 QASemConsistency。ACL 2027 的 ARR 截稿日期（第三方页面显示 2027-01-04）未在官网核实。

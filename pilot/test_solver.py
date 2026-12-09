@@ -2,8 +2,9 @@
 """Checklist item 1 of target.md ("数学求解正确"): cross-validate the proposed CAHOT solver.
 
 1. Random instances (capped / uncapped, different eps and tau): compare G, u and the objective with
-   an independent conic solve (cvxpy + Clarabel).  Reports the worst absolute error, the worst duality
-   gap and the worst budget violation of the proposed solver, plus its iteration counts.
+   an independent conic solve (cvxpy + Clarabel), for the plain sweeps and for the sweeps with the second-order
+   step (solver.newton_step).  Reports the worst absolute error, the worst certificate P(plan) - D, the feasibility
+   of the returned plan, and the iteration counts of the two schemes.
 2. The degenerate form of section 6: uncapped s_j == min{1, exp(tau/eps) * Z_j}.
 3. The bound of Theorem 2 (wrong-support mass <= exp(-Delta/eps)) on random instances.
 4. The worked example of section 2.1 (Alice / Lyon / Bob) with hand-set costs.
@@ -18,7 +19,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from solver import closed_form_uncapacitated, primal_objective, solve_cahot, solve_cvxpy  # noqa: E402
+from solver import build_incidence, closed_form_uncapacitated, primal_objective, solve_cahot, solve_cvxpy  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build")
 
@@ -42,19 +43,27 @@ def random_instance(rng, m, n, max_order, K_per_claim):
     return costs, claim, sets, q, b, a
 
 
-def compare(tag, costs, claim, sets, q, b, tau, eps, a):
+def compare(tag, costs, claim, sets, q, b, tau, eps, a, newton):
+    """one instance: the proposed solver (plain sweeps, or with the second-order step) against Clarabel"""
     t0 = time.time()
-    G, u, s, info = solve_cahot(costs, claim, sets, q, b, tau, eps, a)
+    G, u, s, info = solve_cahot(costs, claim, sets, q, b, tau, eps, a, newton=newton)
     dt = time.time() - t0
     G_ref, u_ref, val_ref = solve_cvxpy(costs, claim, sets, q, b, tau, eps, a)
-    primal = info["dual"] + info["gap"]
     # the reference point may contain tiny negatives from the interior-point solve; clean before evaluating
     G_ref = np.clip(G_ref, 0.0, None)
     u_ref = np.clip(u_ref, 0.0, None)
     val_ref = primal_objective(G_ref, u_ref, costs, claim, q, b, tau, eps)
-    return {"tag": tag, "eps": eps, "K": len(costs), "max|dG|": float(np.abs(G - G_ref).max()),
-            "max|du|": float(np.abs(u - u_ref).max()), "|obj diff|": abs(primal - val_ref),
-            "solver gap": info["gap"], "solver viol": info["viol"], "iters": info["iters"],
+    # what the solver claims: a primal-feasible plan, a dual-feasible point, and P(plan) - D as a bound on P* - D
+    feas = 0.0
+    if a is not None:
+        feas = float(max(0.0, np.max(np.asarray(build_incidence(sets, len(a)).T @ G).ravel() - a)))
+    cover = float(np.abs(np.bincount(claim, weights=G, minlength=len(b)) + u - b).max())
+    return {"tag": tag, "newton": newton, "eps": eps, "K": len(costs), "max|dG|": float(np.abs(G - G_ref).max()),
+            "max|du|": float(np.abs(u - u_ref).max()), "|obj diff|": abs(info["cert"] + info["dual"] - val_ref),
+            "certificate": info["cert"],                        # P(returned plan) - D, a true bound on P* - D
+            "dual below optimum": val_ref - info["dual"],       # must be >= 0 up to the reference's tolerance
+            "budget violation of the returned plan": feas, "cover residual": cover,
+            "iterate viol": info["viol"], "iters": info["iters"], "newton steps": info["newton_steps"],
             "converged": info["converged"], "time_ms": dt * 1e3}
 
 
@@ -73,37 +82,45 @@ def main():
         tau = float(rng.choice([0.5, 2.0, 3.0, 5.0]))
         b = rng.uniform(0.5, 2.0, size=m)
         capped = idx % 2 == 0
-        rows.append(compare("capped" if capped else "uncapped", costs, claim, sets, q, b, tau, eps,
-                            a if capped else None))
+        for newton in (False, True):
+            if newton and not capped:
+                continue                                # the step needs prices; uncapped is one v-step
+            rows.append(compare("capped" if capped else "uncapped", costs, claim, sets, q, b, tau, eps,
+                                a if capped else None, newton))
     print(f"random instances: {len(rows)}")
 
-    def worst(key, subset=None):
-        sub = [r for r in rows if subset is None or r["tag"] == subset]
+    def worst(key, subset):
+        sub = [r for r in rows if (r["tag"], r["newton"]) == subset]
         return max(r[key] for r in sub)
 
     summary = {"n_random_instances": len(rows)}
     for tag in ("capped", "uncapped"):
-        sub = [r for r in rows if r["tag"] == tag]
-        summary[tag] = {
-            "n": len(sub),
-            "all_converged": all(r["converged"] for r in sub),
-            "worst_max_abs_dG": worst("max|dG|", tag),
-            "worst_max_abs_du": worst("max|du|", tag),
-            "worst_abs_objective_diff": worst("|obj diff|", tag),
-            "worst_duality_gap": worst("solver gap", tag),
-            "worst_budget_violation": worst("solver viol", tag),
-            "iters_median": float(np.median([r["iters"] for r in sub])),
-            "iters_max": max(r["iters"] for r in sub),
-            "time_ms_median": float(np.median([r["time_ms"] for r in sub])),
-            "time_ms_max": max(r["time_ms"] for r in sub),
-        }
+        for newton in ((False, True) if tag == "capped" else (False,)):
+            sub = [r for r in rows if r["tag"] == tag and r["newton"] == newton]
+            name = tag + ("+step" if newton else "")
+            summary[name] = {
+                "n": len(sub),
+                "all_converged": all(r["converged"] for r in sub),
+                "worst_max_abs_dG": worst("max|dG|", (tag, newton)),
+                "worst_max_abs_du": worst("max|du|", (tag, newton)),
+                "worst_abs_objective_diff": worst("|obj diff|", (tag, newton)),
+                "worst_certificate": worst("certificate", (tag, newton)),
+                "worst_budget_violation_of_returned_plan": worst("budget violation of the returned plan", (tag, newton)),
+                "worst_cover_residual": worst("cover residual", (tag, newton)),
+                "worst_iterate_violation": worst("iterate viol", (tag, newton)),
+                "dual_above_reference_optimum": max(0.0, -min(r["dual below optimum"] for r in sub)),
+                "iters_median": float(np.median([r["iters"] for r in sub])),
+                "iters_max": max(r["iters"] for r in sub),
+                "time_median_ms": float(np.median([r["time_ms"] for r in sub])),
+                "time_max_ms": max(r["time_ms"] for r in sub),
+            }
     per_eps = {}
     for e in sorted({r["eps"] for r in rows if r["tag"] == "capped"}):
-        it = [r["iters"] for r in rows if r["tag"] == "capped" and r["eps"] == e]
-        per_eps[str(e)] = {"n": len(it), "iters_median": float(np.median(it)), "iters_max": int(max(it))}
+        it = [r["iters"] for r in rows if r["tag"] == "capped" and not r["newton"] and r["eps"] == e]
+        it_n = [r["iters"] for r in rows if r["tag"] == "capped" and r["newton"] and r["eps"] == e]
+        per_eps[str(e)] = {"n": len(it), "iters_median": float(np.median(it)), "iters_max": int(max(it)),
+                           "with_step_iters_median": float(np.median(it_n)), "with_step_iters_max": int(max(it_n))}
     summary["capped_iters_by_eps"] = per_eps
-    print(json.dumps(summary, indent=2))
-
     # 2. degenerate closed form (section 6)
     err_cf = 0.0
     for idx in range(120):
@@ -130,6 +147,9 @@ def main():
         capped = idx % 2 == 0
         _, _, s, _ = solve_cahot(costs, claim, sets, q, b, tau, eps, a if capped else None)
         worst_ratio = max(worst_ratio, s[0] / np.exp(-delta / eps))
+        if capped:
+            _, _, s, _ = solve_cahot(costs, claim, sets, q, b, tau, eps, a, newton=True)
+            worst_ratio = max(worst_ratio, s[0] / np.exp(-delta / eps))
     summary["theorem2_worst_s_over_bound"] = worst_ratio
     print("theorem 2: worst s_j / exp(-Delta/eps) over 120 instances (must be <= 1) =", worst_ratio)
 
@@ -156,7 +176,7 @@ def main():
         q[claim == j] /= (claim == j).sum()
     example = {}
     for label, a in (("no budget", None), ("budget a=1", np.ones(4)), ("budget a=2", 2 * np.ones(4))):
-        G, u, s, info = solve_cahot(costs, claim, sets, q, np.ones(3), 3.0, 0.1, a)
+        G, u, s, info = solve_cahot(costs, claim, sets, q, np.ones(3), 3.0, 0.1, a, newton=a is not None)
         top = {}
         for j in range(3):
             idx = np.flatnonzero(claim == j)

@@ -11,6 +11,7 @@ _stale*/
 figs/*.pdf
 figs/*.png
 
-# not published here: the manuscript (under review) and the internal planning notes
+# not published here: the manuscripts (under review) and the internal planning notes
 paper/
+paper2/
 target.md
