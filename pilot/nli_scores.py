@@ -184,8 +184,11 @@ if __name__ == "__main__":
     ap.add_argument("--nshards", type=int, default=1)
     ap.add_argument("--merge", action="store_true")
     ap.add_argument("--splits", default="dev,test", help="comma-separated WiCE splits, e.g. train")
+    ap.add_argument("--model", default=MODEL, help="another frozen NLI checkpoint, e.g. the large DeBERTa (paper 2, 12-12)")
+    ap.add_argument("--suffix", default=None, help="name of the cache, e.g. _large (default: none, or .<splits> for other splits)")
     a = ap.parse_args()
     globals()["SPLITS"] = tuple(a.splits.split(","))
-    globals()["SUFFIX"] = "" if a.splits == "dev,test" else "." + a.splits.replace(",", "-")
+    globals()["SUFFIX"] = a.suffix if a.suffix is not None else ("" if a.splits == "dev,test" else "." + a.splits.replace(",", "-"))
+    globals()["MODEL"] = a.model
     os.makedirs(BUILD, exist_ok=True)
     merge(a) if a.merge else score(a)

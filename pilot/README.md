@@ -73,6 +73,7 @@ CUDA_VISIBLE_DEVICES="" $PY analyse_grid.py       # 对整个网格穷举比较�
 | --- | --- |
 | `download_assets.py` | 下载 WiCE（GitHub raw，git blob sha1 校验）和 NLI 模型（hf-mirror，LFS sha256 校验） |
 | `solver.py` | CAHOT 原问题、对偶坐标上升求解器（`solve_cahot`；`newton=True` 时每轮末尾加 `newton_step` 的二阶步）、`price_bound`、§6 无预算闭式解、cvxpy 参考解 |
+| `context_control.py` | 第二篇 review 1（12-10）的受控上下文实验：固定每个测试子声明的证据集（有支持 = 标注的最小证据集；不支持 = BM25 第一句），往后面加句子——同一文章 BM25 排下一位的、同文章随机的、其他文章随机的（各 1/2/3 句，随机条件抽 5 次），NLI 设置同缓存（fp16、320 token）。结果在 `build/context_control.json`：有支持的子声明基线 P_ent 0.469，加 1 句检索句 +0.105 [+0.079, +0.135]、3 句 +0.148 [+0.115, +0.184]；同文章随机 +0.010 / +0.051，其他文章 −0.000 / +0.022；池内至多四句的最佳子集 0.781。不支持的子声明基线 0.020，检索句 +0.031，最佳子集 0.126 |
 | `test_solver.py` | 随机实例交叉验证（纯扫描与二阶步各一遍：精度、证书、返回方案的可行性、迭代数）、闭式解、定理二上界、§2.1 的 Alice/Bob 例子 |
 | `nli_scores.py` | 候选池构造、子集枚举、NLI 打分缓存 |
 | `run_pilot.py` | 主实验：取 max / 无预算 / 带预算，Q1 组成分析，配对 bootstrap |

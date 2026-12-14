@@ -39,6 +39,8 @@ GRID_MAX_ITER = 1000
 REUSE_GRID = False
 LAMS = [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0, 1.5]
 N_WORKERS = 40
+CACHE = "nli_scores"   # the frozen NLI cache read (nli_scores.py --model/--suffix writes others)
+OUT = ""                  # suffix of the three output files, so that a second verifier does not overwrite the first
 
 
 # ----------------------------------------------------------------------------- data
@@ -268,7 +270,7 @@ def fmt(m):
 
 def main():
     t_start = time.time()
-    exs, info = load_examples()
+    exs, info = load_examples(CACHE)
     y = np.array([ex["label"] for ex in exs])
     dev = np.array([ex["i"] for ex in exs if ex["split"] == "dev"])
     test = np.array([ex["i"] for ex in exs if ex["split"] == "test"])
@@ -359,14 +361,14 @@ def main():
     jobs = [(cell, tau, eps, b) for cell in CAPPED_CELLS for eps in EPSS for tau in TAUS for b in BUDGETS]
     t0 = time.time()
     grid_scores, grid_stats = {}, {}
-    cached = os.path.join(BUILD, "pilot_grid.npz")
+    cached = os.path.join(BUILD, f"pilot_grid{OUT}.npz")
     if REUSE_GRID and os.path.exists(cached):
         z = np.load(cached)
         for n, k in enumerate(z["keys"]):
             cell, tau, eps, b = json.loads(str(k))
             grid_scores[(tuple(cell), tau, eps, b)] = z["scores"][n].astype(np.float64)
         assert set(grid_scores) == set(jobs), "saved grid does not match the current grid definition"
-        stats_path = os.path.join(BUILD, "pilot_grid_stats.json")
+        stats_path = os.path.join(BUILD, f"pilot_grid_stats{OUT}.json")
         if os.path.exists(stats_path):  # solver statistics of the fresh run that produced the grid
             grid_stats = {tuple(json.loads(k)): v for k, v in json.load(open(stats_path)).items()}
         else:
@@ -430,16 +432,24 @@ def main():
                   + (f"binding {d['binding_groups']}/{d['groups']}" if d.get("groups") else "binding n/a"), flush=True)
         print("      bootstrap:", json.dumps(res[tag][r]["capped"]["bootstrap"]), flush=True)
 
-    with open(os.path.join(BUILD, "pilot_results.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(BUILD, f"pilot_results{OUT}.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, indent=1, default=float)
     # solver statistics are only available from a fresh solve; keep them from the previous fresh run if reused
     if not REUSE_GRID:
-        with open(os.path.join(BUILD, "pilot_grid_stats.json"), "w") as f:
+        with open(os.path.join(BUILD, f"pilot_grid_stats{OUT}.json"), "w") as f:
             json.dump({json.dumps(k): v for k, v in grid_stats.items()}, f)
     print(f"[{time.time()-t_start:.0f}s] wrote build/pilot_results.json (grid in build/pilot_grid.npz)", flush=True)
     print("ALL DONE", flush=True)
 
 
 if __name__ == "__main__":
-    REUSE_GRID = "--reuse-grid" in sys.argv[1:]
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--reuse-grid", action="store_true")
+    ap.add_argument("--cache", default=CACHE, help="NLI cache of build/, e.g. nli_scores_large (paper 2, 12-12: a second verifier)")
+    ap.add_argument("--out", default=OUT, help="suffix of the output files, e.g. _large")
+    ap.add_argument("--workers", type=int, default=N_WORKERS)
+    a = ap.parse_args()
+    REUSE_GRID = a.reuse_grid
+    CACHE, OUT, N_WORKERS = a.cache, a.out, a.workers
     main()
