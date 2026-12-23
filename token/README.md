@@ -238,7 +238,7 @@ WiCE 的标注协议本来就是这样定义的（Kamoi 等，2023，附录 B）
 
 **1. 子声明分数换成最小值（用户 12-06 定；原结果保留作补充）。** `summarize.py --score min|low3`（默认 min，即理论推的最小值）；`build/summary.json` 是 min，`build/summary_low3.json` 是旧的“三个最不支持 token 的均值”，两个都进论文：min 是正文，low3 进附录 G（supplement 表）。变化：子声明级 token 头对三分类头从“14/18 胜”缩到“11/18 胜”（BM25 上 3 个种子全胜、Oracle 上 6 组里胜 2），声明级反而更干净——base 合并模型声明级准确率 +2.4 [+0.3, +4.6]（BM25）和 +2.5 [+0.5, +4.6]（Oracle），区间都不含 0；large 不显著。论文的叙事重心相应改成本地化（token AP）+ 声明级 + “粗粒度标签教不会定位”，子声明级如实写成“相当”。
 
-**2. LLM 基线重跑（提示词修错 + 三个模型）。** 12-06 发现 `llm_baseline.py` 的“共享上下文”单独套了一遍对话模板（问题落在 assistant 头之后），4-shot 的示例轮也是拼的；旧输出（零样本 AP 50.3“低于词面基线”、4-shot 74.2）**作废**，存档在 `llm/_stale_promptformat/`（含说明）。现在的实现：上下文和问题同进 user 轮；`--dump` 只写提示词（`build/llm_prompts_*.json`），`vllm_run.py` 用 vLLM 跑（`--prefill "</think>\n\n"` 给 QwQ 这类没有非思考模式的推理模型；`--parts` 只跑一部分问题并更新文件；highlight 答案用 JSON 语法约束解码）；`run_large_llm_queue.sh` 一次跑完全部。三个模型（都在本机磁盘上）：Qwen3-8B（`/mnt/sda/lixh/ACL_OT/models/Qwen3-8B`）、Mixtral-8x7B-Instruct-AWQ（/mnt/sda，4bit）、QwQ-32B（/mnt/sda，62 GB bf16 → vLLM 在线 FP8，两卡，40 个注意力头不允许 3 卡 TP）。**分数已核**：`xcheck_vllm_probs.py` 对 40 条提示用 HF transformers 和 vLLM 各算一遍首 token 概率，最大差 0.12、平均 0.005、argmax 40/40 一致；大模型的 one-hot 分布（Qwen3-8B 4-shot 68%、两个大模型 ≈90% 的提示上概率集中在一个字母）是模型的性质，不是提取 bug；QwQ-32B 的 P(A) 只有两个取值，声明级分数接近二元决策。
+**2. LLM 基线重跑（提示词修错 + 三个模型）。** 12-06 发现 `llm_baseline.py` 的“共享上下文”单独套了一遍对话模板（问题落在 assistant 头之后），4-shot 的示例轮也是拼的；旧输出（零样本 AP 50.3“低于词面基线”、4-shot 74.2）**作废**，存档在 `llm/_stale_promptformat/`（含说明）。现在的实现：上下文和问题同进 user 轮；`--dump` 只写提示词（`build/llm_prompts_*.json`），`vllm_run.py` 用 vLLM 跑（`--prefill "</think>\n\n"` 给 QwQ 这类没有非思考模式的推理模型；`--parts` 只跑一部分问题并更新文件；highlight 答案用 JSON 语法约束解码）；`run_large_llm_queue.sh` 一次跑完全部。三个模型（都在本机磁盘上）：Qwen3-8B（`$ACLOT_ROOT/models/Qwen3-8B`）、Mixtral-8x7B-Instruct-AWQ（/mnt/sda，4bit）、QwQ-32B（/mnt/sda，62 GB bf16 → vLLM 在线 FP8，两卡，40 个注意力头不允许 3 卡 TP）。**分数已核**：`xcheck_vllm_probs.py` 对 40 条提示用 HF transformers 和 vLLM 各算一遍首 token 概率，最大差 0.12、平均 0.005、argmax 40/40 一致；大模型的 one-hot 分布（Qwen3-8B 4-shot 68%、两个大模型 ≈90% 的提示上概率集中在一个字母）是模型的性质，不是提取 bug；QwQ-32B 的 P(A) 只有两个取值，声明级分数接近二元决策。
 
 新数字（test，实词 token AP，per-token 问法）：Qwen3-8B 零样本 61.0、4-shot **78.6**（Oracle 82.6）；Mixtral-8x7B 最好 52.7（4-shot 反而掉到 43.6）；QwQ-32B 39–41。token 头（min 分数，不受影响）84.5 / large 86.5：对最强 LLM 的配对差 BM25 +5.9 [+1.7, +10.3]、Oracle +2.8 [−1.0, +6.5]（区间含 0，Oracle 上 4-shot 8B 与 token 头打平）。删除法 70.3（+14.2 [+8.3, +20.0]）。声明级 LLM 差得多（F1 47–68 对 73–80）。
 
@@ -246,7 +246,7 @@ WiCE 的标注协议本来就是这样定义的（Kamoi 等，2023，附录 B）
 
 ## 12-07/08 第二数据集（RAGTruth，review2 第 8 条）
 
-用户点头后做的。数据：`/mnt/sda/lixh/ACL_OT/data/ragtruth`（MIT；17,790 条回答，test 2,700；14,289 个词级幻觉 span 全部核对过字符偏移）。协议：幻觉 span 读作“这些 token 无支持”，评测 = 整个 test split 的 token 汇成一个排序，AP 按实词；零样本 = 论文模型原样跑（epoch 用论文的 dev-AP epoch），不训练不调参；域内 = 在 RAGTruth 训练集上用同样架构重训（fit 13,509 / dev 1,505 按 source 分组防泄漏，76 条超长丢弃），epoch 按 dev token AP（约 0.17–0.18）。
+用户点头后做的。数据：`$ACLOT_ROOT/data/ragtruth`（MIT；17,790 条回答，test 2,700；14,289 个词级幻觉 span 全部核对过字符偏移）。协议：幻觉 span 读作“这些 token 无支持”，评测 = 整个 test split 的 token 汇成一个排序，AP 按实词；零样本 = 论文模型原样跑（epoch 用论文的 dev-AP epoch），不训练不调参；域内 = 在 RAGTruth 训练集上用同样架构重训（fit 13,509 / dev 1,505 按 source 分组防泄漏，76 条超长丢弃），epoch 按 dev token AP（约 0.17–0.18）。
 
 **零样本：全部失败**（随机 4.2）：token 头 base 8.3–9.0、large 7.9–8.9，删除法 4.3（=随机），词面 5.9，最强是 Qwen3-8B 4-shot per-token 提问 13.4（300 条子采样）。方向对（幻觉 token 的平均无支持分是其余的 ~2.5 倍）但排序不可用：域差在每一处（自由生成的回答 vs 抽取式子声明；检索段落/表格 vs 引用网页；384 输入装不下全部证据；subtle conflict 类标签）。
 
@@ -272,14 +272,14 @@ WiCE 的标注协议本来就是这样定义的（Kamoi 等，2023，附录 B）
 
 ## 复现
 
-代码在 GitHub 仓库 `git@github.com:l1x2h3/aclot.git`（12-04 推送，目前是私有仓库；根目录的 `.gitignore` 不收 `paper/`（在审）、`target.md`、`build/`、`*.npz`、`*.log`、`_stale*`）。为了能在别的机器上跑，12-04 把写死的路径改成了可配置的：数据与模型根目录取环境变量 `ACLOT_ROOT`（默认仍是 `/mnt/sda/lixh/ACL_OT`），`run_*.sh` 里解释器取 `$PY`、目录取脚本所在目录。默认值没变，本机的命令照旧能跑。
+稿件（在审）和内部笔记不在仓库里（见根目录的 `.gitignore`）。数据和模型根目录取环境变量 `ACLOT_ROOT`（没设时默认 `~/aclot-data`），`run_*.sh` 里解释器取 `$PY`（默认 `python`）、目录取脚本所在目录。仓库里不写任何本机路径。
 
 ```bash
-PY=/mnt/sda/lixh/venvs/acl_ot/bin/python
-LARGE=/mnt/sda/lixh/ACL_OT/models/DeBERTa-v3-large-mnli-fever-anli-ling-wanli
-cd "/home/lixh/code/ACL OT/token"
+PY=${PY:-python}
+LARGE=$ACLOT_ROOT/models/DeBERTa-v3-large-mnli-fever-anli-ling-wanli
+cd /path/to/aclot/token
 
-# 数据和模型（下到 /mnt/sda/lixh/ACL_OT/ 下，不进默认 HF 缓存）
+# 数据和模型（下到 $ACLOT_ROOT/ 下，不进默认 HF 缓存）
 python3 ../pilot/download_assets.py wice
 python3 ../pilot/download_assets.py model --model=MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli
 
@@ -310,12 +310,12 @@ done
 for t in all none; do CUDA_VISIBLE_DEVICES=0 $PY train.py --model token --n-tokens $t --seed 0 --lambda-token 3 --tag _lam3; done
 
 CUDA_VISIBLE_DEVICES=0 $PY attribution.py
-CUDA_VISIBLE_DEVICES=0 $PY attribution.py --ckpt /mnt/sda/lixh/ACL_OT/models/tok/claim-nli+P_ntall_s0_ep2 --kind nli
-CUDA_VISIBLE_DEVICES=0 $PY attribution.py --ckpt /mnt/sda/lixh/ACL_OT/models/tok/claim-3way_ntall_s0_ep4 --kind 3way
-CUDA_VISIBLE_DEVICES=0 /mnt/sda/lixh/venvs/llm/bin/python llm/llm_baseline.py    # 零样本（transformers 路径），约 12 分钟
-CUDA_VISIBLE_DEVICES=0 /mnt/sda/lixh/venvs/llm/bin/python llm/llm_baseline.py --shots 4 --batch 8 --tag _fewshot    # 4-shot
+CUDA_VISIBLE_DEVICES=0 $PY attribution.py --ckpt $ACLOT_ROOT/models/tok/claim-nli+P_ntall_s0_ep2 --kind nli
+CUDA_VISIBLE_DEVICES=0 $PY attribution.py --ckpt $ACLOT_ROOT/models/tok/claim-3way_ntall_s0_ep4 --kind 3way
+CUDA_VISIBLE_DEVICES=0 ${LLMPY:-python} llm/llm_baseline.py    # 零样本（transformers 路径），约 12 分钟
+CUDA_VISIBLE_DEVICES=0 ${LLMPY:-python} llm/llm_baseline.py --shots 4 --batch 8 --tag _fewshot    # 4-shot
 # 12-07 起论文用的路径：提示词用 transformers 环境写、模型用 vLLM 环境跑（三个模型、两种问法、两种证据，约 1 小时）
-LLMPY=/mnt/sda/lixh/venvs/llm/bin/python VLLMPY=/mnt/sda/lixh/venv312/bin/python bash llm/run_large_llm_queue.sh
+bash llm/run_large_llm_queue.sh    # 要先设 $LLMPY（transformers 4.57 起）和 $VLLMPY（vLLM）
 
 CUDA_VISIBLE_DEVICES="" $PY evaluate.py                                     # 逐模型逐轮次的全部指标（约 25 分钟）
 CUDA_VISIBLE_DEVICES="" $PY summarize.py                                    # min 分数：种子均值 + 配对 bootstrap + 区间 + 声明级检验（约 4 分钟）
@@ -324,7 +324,7 @@ CUDA_VISIBLE_DEVICES="" $PY diagnostics.py                                  # �
 cd ../paper && bash build.sh
 ```
 
-别用 3 号卡。`--save` 的权重在 `/mnt/sda/lixh/ACL_OT/models/tok/`。训练要在全部跑完之后再运行 `evaluate.py` / `summarize.py`（它们会读到写了一半的缓存）。
+别用 3 号卡。`--save` 的权重在 `$ACLOT_ROOT/models/tok/`。训练要在全部跑完之后再运行 `evaluate.py` / `summarize.py`（它们会读到写了一半的缓存）。
 
 ## 文件
 

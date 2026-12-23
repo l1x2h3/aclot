@@ -27,7 +27,7 @@ import time
 
 import numpy as np
 
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 BUILD = os.path.join(HERE, "build")

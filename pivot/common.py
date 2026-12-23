@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PILOT = os.path.join(os.path.dirname(HERE), "pilot")
 sys.path.insert(0, PILOT)
 import run_pilot as rp  # noqa: E402
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")   # data and model root: override with the environment variable ACLOT_ROOT
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))   # data and model root: override with the environment variable ACLOT_ROOT
 
 BUILD = os.path.join(HERE, "build")
 MODEL = ACLOT + "/models/DeBERTa-v3-base-mnli-fever-anli"

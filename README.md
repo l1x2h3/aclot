@@ -32,7 +32,7 @@ The project went through three stages; all of them are kept.
 Data, models and outputs are kept outside the code directory, under one root:
 
 ```bash
-export ACLOT_ROOT=/path/to/aclot            # data and model root
+export ACLOT_ROOT=/path/to/aclot            # data and model root (~/aclot-data when the variable is not set)
 mkdir -p "$ACLOT_ROOT" && python pilot/download_assets.py all      # WiCE data and DeBERTa-v3-base-mnli-fever-anli
 python pilot/download_assets.py model --model=MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli   # for the large models
 ```

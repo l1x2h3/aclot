@@ -18,7 +18,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "pivot"))
 from common import evidence_texts, load_all  # noqa: E402
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")   # data and model root: override with the environment variable ACLOT_ROOT
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))   # data and model root: override with the environment variable ACLOT_ROOT
 
 NSD = ACLOT + "/data/wice/data/non_supported_tokens"
 TOKEN = re.compile(r"\w+|[^\w\s]")

@@ -22,7 +22,7 @@ from matplotlib.patches import FancyArrowPatch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)                        # code/ACL OT
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")   # data and model root: override with the environment variable ACLOT_ROOT
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))   # data and model root: override with the environment variable ACLOT_ROOT
 BUILD = os.path.join(HERE, "build")
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"      # categorical slots 1-3 of the validated palette
 INK, INK2, GRID, AXIS, RULE = "#191919", "#666666", "#e6e6e6", "#9c9c9c", "#bdbdbd"

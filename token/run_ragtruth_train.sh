@@ -3,7 +3,7 @@
 # response-level head) and the response-level head alone, three seeds each, one GPU per seed.
 # Usage: setsid nohup bash run_ragtruth_train.sh > build/queue_ragtruth_train.log 2>&1 &
 T="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY=${PY:-/mnt/sda/lixh/venvs/acl_ot/bin/python}
+PY=${PY:-python}
 for g in 0 1 2; do
   ( CUDA_VISIBLE_DEVICES=$g $PY "$T/ragtruth_train.py" --model joint --seed $g
     CUDA_VISIBLE_DEVICES=$g $PY "$T/ragtruth_train.py" --model claim --seed $g
