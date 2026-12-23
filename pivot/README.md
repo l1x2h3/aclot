@@ -121,8 +121,8 @@ WiCE 原论文同口径参考（子声明 F1 / Acc）：微调的 T5-3B chunk-le
 ## 复现
 
 ```bash
-PY=/mnt/sda/lixh/venvs/acl_ot/bin/python
-cd "/home/lixh/code/ACL OT/pivot"
+PY=${PY:-python}
+cd /path/to/aclot/pivot
 
 # 训练集的 NLI 缓存（两张卡各约 2.5 分钟；别用 3 号卡）
 cd ../pilot && CUDA_VISIBLE_DEVICES=0 $PY nli_scores.py --splits train --shard 0 --nshards 2 && CUDA_VISIBLE_DEVICES=1 $PY nli_scores.py --splits train --shard 1 --nshards 2 && $PY nli_scores.py --splits train --merge --nshards 2 && cd ../pivot
@@ -150,7 +150,7 @@ CUDA_VISIBLE_DEVICES="" $PY day2_finetune_eval.py                # 汇总 -> bui
 | `day2_finetune.py` / `day2_finetune_eval.py` | 实验 5：微调与评估 |
 | `build/` | 可再生产物：各实验的 JSON 和日志、微调模型在 dev/test 上的打分缓存 |
 
-微调后的权重在 `/mnt/sda/lixh/ACL_OT/models/ft_<分支>_ep<轮>/`（只用 `save_pretrained` 存了模型，分词器用原模型的）。种子 1 和非默认学习率的分支没有保留权重，可由上面的命令重算。
+微调后的权重在 `$ACLOT_ROOT/models/ft_<分支>_ep<轮>/`（只用 `save_pretrained` 存了模型，分词器用原模型的）。种子 1 和非默认学习率的分支没有保留权重，可由上面的命令重算。
 
 ## 局限
 

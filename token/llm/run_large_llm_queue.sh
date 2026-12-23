@@ -6,7 +6,7 @@
 # wrong now and then).  A run whose output files exist only redoes the questions given after "--".
 # Usage: setsid nohup bash run_large_llm_queue.sh > build/queue_llm_large.out 2>&1 &
 T="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-Q8=${ACLOT_ROOT:-/mnt/sda/lixh/ACL_OT}/models/Qwen3-8B
+Q8=${ACLOT_ROOT:-$HOME/aclot-data}/models/Qwen3-8B
 FP8="-- --gpu-mem 0.92 --max-batched-tokens 2048 --max-num-seqs 8 --quant fp8"
 PARTS=${PARTS:-}                      # e.g. PARTS="-- --parts claim,token" to redo the first-token scores only
 cd "$T/llm" || exit 1

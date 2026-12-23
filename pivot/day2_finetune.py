@@ -35,7 +35,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import MODEL, BUILD, evidence_texts, load_all  # noqa: E402
 from nli_scores import subsets_of_pool  # noqa: E402
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")   # data and model root: override with the environment variable ACLOT_ROOT
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))   # data and model root: override with the environment variable ACLOT_ROOT
 
 R = 3
 MAX_LEN = 320

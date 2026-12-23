@@ -45,7 +45,7 @@ sys.path.insert(0, HERE)
 from data import build_examples, premise_eval, premise_train  # noqa: E402
 
 BUILD = os.path.join(HERE, "build")
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")   # data and model root: override with the environment variable ACLOT_ROOT
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))   # data and model root: override with the environment variable ACLOT_ROOT
 BASE = ACLOT + "/models/DeBERTa-v3-base-mnli-fever-anli"
 MAX_LEN = 384
 KIND = {"claim-nli": "claim", "claim-nli+P": "claim", "claim-fresh": "claim", "claim-3way": "claim", "token": "token",

@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "pivot"))
 
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))
 DATA = ACLOT + "/data/ragtruth"
 OUT = ACLOT + "/models/ragtruth"
 BUILD = os.path.join(HERE, "build")

@@ -12,8 +12,8 @@
 # One GPU per seed; GPU 3 is not used.  Every run writes build/<name>_ep<k>_<R|O>.npz.
 # Usage: setsid nohup bash run_transport_v2.sh > build/queue_v2.log 2>&1 &
 D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY=${PY:-/mnt/sda/lixh/venvs/acl_ot/bin/python}          # Python with torch, transformers, sklearn
-ACLOT_ROOT=${ACLOT_ROOT:-/mnt/sda/lixh/ACL_OT}          # data and model root
+PY=${PY:-python}          # Python with torch, transformers, sklearn
+ACLOT_ROOT=${ACLOT_ROOT:-$HOME/aclot-data}          # data and model root
 LARGE=$ACLOT_ROOT/models/DeBERTa-v3-large-mnli-fever-anli-ling-wanli
 cd "$D" || exit 1
 J="--model joint --tag _nomin --lambda-min 0"

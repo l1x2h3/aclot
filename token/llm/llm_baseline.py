@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(TOK), "pivot"))
 from common import rp  # noqa: E402
 from data import build_examples, premise_eval  # noqa: E402
 from evaluate import is_content  # noqa: E402
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")   # data and model root: override with the environment variable ACLOT_ROOT
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))   # data and model root: override with the environment variable ACLOT_ROOT
 
 DEFAULT = ACLOT + "/models/Qwen3-8B"
 CONTEXT = """You are verifying a claim against evidence.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the pilot's external assets into $ACLOT_ROOT (default /mnt/sda/lixh/ACL_OT; data + model kept off the code volume).
+"""Download the pilot's external assets into $ACLOT_ROOT (default ~/aclot-data; data + model kept off the code volume).
 
   * WiCE dataset   : GitHub repo ryokamoi/wice, fetched file-by-file through raw.githubusercontent.com
                      (github.com itself is unreachable from this server), verified by git blob sha1.
@@ -17,7 +17,7 @@ import sys
 import time
 import urllib.request
 
-ROOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")    # data and model root: override with the environment variable ACLOT_ROOT
+ROOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))    # data and model root: override with the environment variable ACLOT_ROOT
 WICE_REPO = "ryokamoi/wice"
 MODEL_ID = "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"
 MIRROR = "https://hf-mirror.com"

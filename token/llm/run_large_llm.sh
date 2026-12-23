@@ -20,8 +20,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$MODEL" ] && [ -n "$GPUS" ] || { echo "usage: run_large_llm.sh --model DIR --gpus 0,1 [--tag T] [--shots K] [--tp N] [--prefill TEXT] [-- vllm_run.py options]" >&2; exit 2; }
 T="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"        # token/
-LLMPY=${LLMPY:-/mnt/sda/lixh/venvs/llm/bin/python}          # transformers 4.57: builds the prompts
-VLLMPY=${VLLMPY:-/mnt/sda/lixh/venv312/bin/python}          # vLLM 0.27: runs the model
+LLMPY=${LLMPY:-python}          # transformers 4.57: builds the prompts
+VLLMPY=${VLLMPY:-python}          # vLLM 0.27: runs the model
 NAME=$(basename "$MODEL")$TAG
 cd "$T/llm"
 "$LLMPY" llm_baseline.py --model "$MODEL" --shots "$SHOTS" --tag "$TAG" --prefill "$PREFILL" --dump "$T/build/llm_prompts_$NAME.json"

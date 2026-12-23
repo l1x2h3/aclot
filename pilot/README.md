@@ -49,10 +49,10 @@ WiCE 原论文同一口径的参考值（子声明 F1 / Acc）：现成 T5-3B ch
 ## 复现
 
 ```bash
-PY=/mnt/sda/lixh/venvs/acl_ot/bin/python          # /usr/bin/python3.10 --system-site-packages + sentencepiece cvxpy rank_bm25 nltk
-cd "/home/lixh/code/ACL OT/pilot"
+PY=${PY:-python}          # /usr/bin/python3.10 --system-site-packages + sentencepiece cvxpy rank_bm25 nltk
+cd /path/to/aclot/pilot
 
-python3 download_assets.py all                    # WiCE + NLI 模型 -> /mnt/sda/lixh/ACL_OT/{data,models}，逐文件哈希校验
+python3 download_assets.py all                    # WiCE + NLI 模型 -> $ACLOT_ROOT/{data,models}，逐文件哈希校验
 CUDA_VISIBLE_DEVICES=0 $PY nli_scores.py --shard 0 --nshards 2   # 每张卡约 85 秒（别用 3 号卡）
 CUDA_VISIBLE_DEVICES=1 $PY nli_scores.py --shard 1 --nshards 2
 $PY nli_scores.py --merge --nshards 2             # -> build/nli_scores.npz/.json

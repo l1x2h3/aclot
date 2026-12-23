@@ -24,7 +24,7 @@ sys.path.insert(0, TOK)
 sys.path.insert(0, os.path.join(os.path.dirname(TOK), "pivot"))
 # is_content (token/evaluate.py) is imported lazily: the vLLM environment has no scikit-learn, so the module-level
 # import of evaluate would break --run
-ACLOT = os.environ.get("ACLOT_ROOT", "/mnt/sda/lixh/ACL_OT")
+ACLOT = os.environ.get("ACLOT_ROOT", os.path.expanduser("~/aclot-data"))
 DATA = ACLOT + "/data/ragtruth"
 BUILD = os.path.join(TOK, "build")
 TOKEN = re.compile(r"\w+|[^\w\s]")
